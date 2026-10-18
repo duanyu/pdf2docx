@@ -30,6 +30,13 @@ class RawPageFitz(RawPage):
 
         # pre-processing layout elements. e.g. text, images and shapes
         text_blocks = self._preprocess_text(**settings)
+        # print('raw_page_fitz.text_blocks:')
+        # for b in text_blocks:
+        #     for line in b['lines']:
+        #         for span in line['spans']:
+        #             for char in span['chars']:
+        #                 print(char['c'], end='')
+        #     print()
         raw_dict['blocks'] = text_blocks
 
         image_blocks = self._preprocess_images(**settings)
@@ -83,11 +90,19 @@ class RawPageFitz(RawPage):
         
         if not spans: return text_blocks
 
+        # MuPDF paints Type3 glyphs as paths and reports the characters through
+        # ignore_text, so get_texttrace() marks them type 3. That is the same code
+        # used for real hidden text (PDF Tr 3). Do not treat Type3 fonts as hidden.
+        type3_fonts = self._type3_font_names()
+
+        def is_hidden(span):
+            return span['type'] == 3 and span.get('font') not in type3_fonts
+
         # ignore hidden text if ocr=0, while extract only hidden text if ocr=2
         if ocr==2:
-            f = lambda span: span['type']!=3  # find displayed text and ignore it
+            f = lambda span: not is_hidden(span)  # find displayed text and ignore it
         else:
-            f = lambda span: span['type']==3  # find hidden text and ignore it
+            f = is_hidden  # find hidden text and ignore it
         filtered_spans = list(filter(f, spans))
         
         def span_area(bbox):
@@ -115,6 +130,32 @@ class RawPageFitz(RawPage):
             if not intersected: blocks.append(block)
 
         return blocks
+
+
+    @staticmethod
+    def _base_font_name(name):
+        '''Strip a subset prefix (XXXXXX+) the same way PyMuPDF names fonts.'''
+        if name and len(name) > 7 and name[6] == '+':
+            return name[7:]
+        return name or ''
+
+
+    def _type3_font_names(self):
+        '''Font names that ``get_texttrace()`` uses for this page's Type3 fonts.
+
+        An unnamed Type3 font is reported as ``Unnamed-T3``.
+        '''
+        names = set()
+        try:
+            fonts = self.page_engine.get_fonts(full=True)
+        except Exception:
+            return names
+        for font in fonts:
+            if len(font) < 4 or font[2] != 'Type3':
+                continue
+            base = self._base_font_name(font[3])
+            names.add(base or 'Unnamed-T3')
+        return names
 
 
     def _preprocess_images(self, **settings):
