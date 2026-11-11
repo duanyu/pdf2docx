@@ -360,11 +360,79 @@ class Path:
 
         .. note::
             The real filling area of this path may be not a rectangle.
+            Even-odd fills of overlapping rectangles only paint the symmetric
+            difference. Using each rectangle bbox paints the cancelled area too,
+            e.g. a 2pt rule becomes a full header band.
         '''
+        rects = self._rect_items()
+        if self.raw.get('even_odd') and rects:
+            regions = self._even_odd_rect_regions(rects)
+            return [{'bbox': list(rect), 'color': rgb_value(color)} for rect in regions]
+
         fills = []
         for segments in self.items:
             fills.append(segments.to_fill(color))
         return fills
+
+
+    def _rect_items(self):
+        '''Axis-aligned rectangles in this path. Empty if any item is not a rect.'''
+        items = self.raw.get('items', [])
+        if not items:
+            return []
+        rects = []
+        for item in items:
+            if item[0] != 're':
+                return []
+            rects.append(fitz.Rect(item[1]))
+        return rects
+
+
+    def _even_odd_rect_regions(self, rects):
+        '''Decompose even-odd rectangle fills into the actually painted rects.'''
+        xs = sorted({round(v, 2) for rect in rects for v in (rect.x0, rect.x1)})
+        ys = sorted({round(v, 2) for rect in rects for v in (rect.y0, rect.y1)})
+        painted = []
+        for i in range(len(xs)-1):
+            for j in range(len(ys)-1):
+                x0, x1 = xs[i], xs[i+1]
+                y0, y1 = ys[j], ys[j+1]
+                if x1-x0 < 0.5 or y1-y0 < 0.5:
+                    continue
+                cx, cy = (x0+x1)/2.0, (y0+y1)/2.0
+                cover = sum(1 for rect in rects if rect.contains(fitz.Point(cx, cy)))
+                if cover % 2 == 1:
+                    painted.append(fitz.Rect(x0, y0, x1, y1))
+        return self._merge_adjacent_rects(painted)
+
+
+    @staticmethod
+    def _merge_adjacent_rects(rects):
+        '''Merge painted cells that share an edge into larger rectangles.'''
+        changed = True
+        rects = list(rects)
+        while changed:
+            changed = False
+            merged = []
+            used = [False] * len(rects)
+            for i, a in enumerate(rects):
+                if used[i]:
+                    continue
+                for j in range(i+1, len(rects)):
+                    if used[j]:
+                        continue
+                    b = rects[j]
+                    same_x = abs(a.x0-b.x0)<0.2 and abs(a.x1-b.x1)<0.2
+                    same_y = abs(a.y0-b.y0)<0.2 and abs(a.y1-b.y1)<0.2
+                    touch_y = abs(a.y1-b.y0)<0.2 or abs(b.y1-a.y0)<0.2
+                    touch_x = abs(a.x1-b.x0)<0.2 or abs(b.x1-a.x0)<0.2
+                    if (same_x and touch_y) or (same_y and touch_x):
+                        a = a | b
+                        used[j] = True
+                        changed = True
+                merged.append(a)
+            rects = merged
+        return rects
 
 
     def plot(self, canvas):
