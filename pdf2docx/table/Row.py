@@ -66,7 +66,12 @@ class Row(Element):
 
         # to control the layout precisely, set `exact` value, rather than `at least` value
         # the associated steps in MS word: Table Properties -> Row -> Row height -> exactly
-        docx_row.height_rule = WD_ROW_HEIGHT.EXACTLY
+        # 单元格里又嵌了表时，固定行高会把外框底部裁掉，改成至少这一高度。
+        contains_nested_table = any(
+            cell and any(block.is_table_block for block in cell.blocks)
+            for cell in self
+        )
+        docx_row.height_rule = WD_ROW_HEIGHT.AT_LEAST if contains_nested_table else WD_ROW_HEIGHT.EXACTLY
         if self.height < 0: # to prevent negative height validation
             self.height = 0
         # NOTE: row height is counted from center-line of top border to center line of bottom border

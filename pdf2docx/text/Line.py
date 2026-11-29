@@ -178,7 +178,7 @@ class Line(Element):
             for _ in range(self.tab_stop): p.add_run().add_tab()
 
         # create span -> run in paragraph
-        for span in self.spans: span.make_docx(p)            
+        for span in self.spans: span.make_docx(p)
 
         # line break
         if self.line_break: p.add_run('\n')

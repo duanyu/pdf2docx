@@ -449,7 +449,23 @@ class TextSpan(Element):
                     docx_run = paragraph.add_run(math_italic_to_ascii(self.text))
             else:
                 # 否则是纯文本；加上math italic to ascii的逻辑，防止公式在wps中错误展示
-                docx_run = paragraph.add_run(math_italic_to_ascii(self.text))
+                # 行尾填空用不换行空格单独成段，并按 PDF 里的宽度拉开，避免下划线停在文字上。
+                text = math_italic_to_ascii(self.text)
+                split_at = len(text)
+                while split_at and text[split_at - 1] == '\u00a0':
+                    split_at -= 1
+                body, pads = text[:split_at], text[split_at:]
+                docx_run = None
+                if body:
+                    docx_run = paragraph.add_run(body)
+                    self._set_text_format(docx_run)
+                    if self.char_spacing:
+                        docx.set_char_spacing(docx_run, self.char_spacing)
+                if pads:
+                    pad_run = paragraph.add_run(pads)
+                    self._set_text_format(pad_run)
+                    self._stretch_fill_spaces(pad_run, len(pads))
+                return
 
         # set text style, e.g. font, underline and highlight
         if not self.is_equation:
@@ -458,6 +474,15 @@ class TextSpan(Element):
         # set charters spacing
         if self.char_spacing:
             docx.set_char_spacing(docx_run, self.char_spacing)
+
+    def _stretch_fill_spaces(self, docx_run, count):
+        '''Match the fill-space run to the width those spaces occupy in the PDF.'''
+        if count <= 0 or len(self.chars) < count:
+            return
+        target = sum(char.bbox.width for char in self.chars[-count:])
+        if target > 1:
+            # 锁到 PDF 横线的宽度。全角不换行空格会被压回这条宽度，半角则刚好铺满。
+            docx.set_fit_text(docx_run, target, fit_id=id(self) % 100000)
 
 
     def _set_text_format(self, docx_run):

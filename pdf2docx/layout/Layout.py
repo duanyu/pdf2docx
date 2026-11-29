@@ -118,6 +118,9 @@ class Layout(Element, ABC):
         for block in filter(lambda e: e.is_table_block, self.blocks):
             block.parse(**settings)
 
+        # 单元格解析完再嵌套，避免外框的单元格把已经解析好的内表再解析一遍。
+        self._nest_sparse_frame_tables()
+
 
     def _assign_block(self, block):
         '''Add block (line or table block) to this layout.'''
@@ -128,6 +131,51 @@ class Layout(Element, ABC):
         # deep into line span if any intersection
         elif isinstance(block, Line) and self.bbox.intersects(block.bbox):
             self.blocks.append(block.intersects(self.bbox))
+
+
+    def _nest_sparse_frame_tables(self):
+        '''Put a lattice table into the 1x1 frame that wraps it.
+
+        A page or section frame is only a few edges, so it parses as one cell,
+        while the real table inside is a separate block. Nesting keeps the outer
+        border and the inner grid together.
+        '''
+        tables = [block for block in self.blocks
+                  if block.is_table_block and block.is_lattice_table_block]
+        frames = [block for block in tables
+                  if block.num_rows == 1 and block.num_cols == 1]
+        frames.sort(key=lambda block: block.bbox.get_area())
+        consumed = set()
+        for frame in frames:
+            if id(frame) in consumed:
+                continue
+            inners = [block for block in tables
+                      if block is not frame and id(block) not in consumed
+                      and frame.bbox.contains(block.bbox)]
+            if not inners:
+                continue
+            cell = None
+            for row in frame:
+                for item in row:
+                    if item:
+                        cell = item
+                        break
+                if cell:
+                    break
+            if cell is None:
+                continue
+            nested = list(cell.blocks)
+            nested.extend(inners)
+            nested.sort(key=lambda block: block.bbox.y0)
+            cell.blocks.reset(nested)
+            # 间距是嵌表之前算的，文字会按格子顶端空出整张表的高度。嵌进去后按上一块底边重算。
+            cell.blocks._parse_block_vertical_spacing()
+            consumed.update(id(block) for block in inners)
+
+        if consumed:
+            self.blocks.reset([block for block in self.blocks if id(block) not in consumed])
+            # 内表移走后，后面的块还记着原来的段前距离，页尾会多出一串换行。
+            self.blocks._parse_block_vertical_spacing()
 
 
     def _parse_table(self, **settings):

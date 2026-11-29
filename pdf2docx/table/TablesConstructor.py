@@ -62,12 +62,35 @@ class TablesConstructor:
                 if len(group_instances)==1: 
                     instance = group_instances[0]
                 
-                # contained groups: keep the largest one
+                # contained groups: keep the largest one.
+                # 页框只有几条边，但面积能包住里面的真表格。只留页框会丢掉表，只留表会丢掉外侧边框。
+                # 外框笔画很少、里面明显更密时，两份都留，后面再把表嵌进外框。
+                # 正常嵌套表的外层笔画更多，仍只留外层，内层在单元格里再解析。
                 else:
-                    sorted_group = sorted(group_instances, 
+                    by_area = sorted(group_instances,
                         key=lambda instance: instance.bbox.get_area())
-                    instance = sorted_group[-1]
-                
+                    largest = by_area[-1]
+                    if len(largest) <= 8:
+                        dense = [g for g in group_instances
+                                 if g is not largest and len(g) >= len(largest) * 3]
+                        if dense:
+                            unique_groups.append(largest)
+                            unique_groups.extend(dense)
+                            continue
+                    # 只含竖线或只含横线的片段是表格缺掉的边，并回大组，不要丢掉。
+                    merged = list(largest)
+                    absorbed = False
+                    for group in group_instances:
+                        if group is largest:
+                            continue
+                        verts = [s for s in group if s.vertical and s.bbox.height >= 8]
+                        hors = [s for s in group if s.horizontal and s.bbox.width >= 8]
+                        if bool(verts) == bool(hors):
+                            continue
+                        merged.extend(list(group))
+                        absorbed = True
+                    instance = Shapes(merged) if absorbed else largest
+
                 unique_groups.append(instance)
             
             return unique_groups
@@ -90,20 +113,161 @@ class TablesConstructor:
             'max_border_width': max_border_width
         }
         for strokes in grouped_strokes:
-            # potential shadings in this table region
-            group_fills = fills.contained_in_bbox(strokes.bbox)
+            # 最外框贴着表格时会多出空白列，框里没有格子的文字也会被丢掉。
+            # 外框单独留着，中间按横向间隔拆成各自的表。
+            for part in self._split_loose_page_frame(strokes, min_border_clearance):
+                # potential shadings in this table region
+                group_fills = fills.contained_in_bbox(part.bbox)
 
-            # parse table structure
-            table = TableStructure(strokes, **settings).parse(group_fills).to_table_block()
-            if table:
-                table.set_lattice_table_block()
-                tables.append(table)
-                # print(json.dumps(table.store(), ensure_ascii=False, indent=2))
+                # parse table structure
+                table = TableStructure(part, **settings).parse(group_fills).to_table_block()
+                if table:
+                    table.set_lattice_table_block()
+                    tables.append(table)
+
+        # 先把文字分给更小的表，避免外框先把内部文字整段吃掉。
+        tables = Blocks(sorted(tables, key=lambda table: table.bbox.get_area()))
 
         # assign blocks/shapes to each table
         self._blocks.assign_to_tables(tables)
         self._shapes.assign_to_tables(tables)
 
+
+    @staticmethod
+    def _split_loose_page_frame(strokes, clearance):
+        '''Separate a page rectangle from the grids inside it.
+
+        The side lines sit a few points outside the tables and would become empty
+        columns. Text between two grids is inside that rectangle but not inside any
+        cell, so it is dropped. Keep the rectangle, and split grids that have a
+        large vertical gap.
+        '''
+        verticals = [s for s in strokes if s.vertical and s.bbox.height >= 8]
+        horizontals = [s for s in strokes if s.horizontal and s.bbox.width >= 8]
+        if len(verticals) < 3 or len(horizontals) < 3:
+            return [strokes]
+
+        def cluster(items, key):
+            items = sorted(items, key=key)
+            groups = [[items[0]]]
+            for item in items[1:]:
+                if key(item) - key(groups[-1][-1]) <= clearance:
+                    groups[-1].append(item)
+                else:
+                    groups.append([item])
+            return groups
+
+        def yspan(group):
+            return min(s.y0 for s in group), max(s.y1 for s in group)
+
+        def x_of(group):
+            return sum((s.x0 + s.x1) / 2.0 for s in group) / len(group)
+
+        vgroups = cluster(verticals, lambda s: (s.x0 + s.x1) / 2.0)
+        if len(vgroups) < 3:
+            return [strokes]
+
+        def side_is_frame(outer, inner):
+            gap = abs(x_of(inner) - x_of(outer))
+            if not 0 < gap <= 12:
+                return False
+            o0, o1 = yspan(outer)
+            i0, i1 = yspan(inner)
+            # 内侧线比外框短一截，或两条边几乎一样长、只隔开几磅（外框和表格边叠在一起）。
+            same_span = abs((o1 - o0) - (i1 - i0)) <= 15 and abs(o0 - i0) <= 15
+            return i0 > o0 + 40 or i1 < o1 - 40 or (o1 - o0) > (i1 - i0) + 40 or same_span
+
+        left_ok = side_is_frame(vgroups[0], vgroups[1])
+        right_ok = side_is_frame(vgroups[-1], vgroups[-2])
+        if not (left_ok and right_ok):
+            return [strokes]
+
+        frame = list(vgroups[0]) + list(vgroups[-1])
+        y_top, y_bottom = yspan(frame)
+        x_left = min(s.x0 for s in vgroups[0])
+        x_right = max(s.x1 for s in vgroups[-1])
+        span = x_right - x_left
+        shared = []
+        for stroke in horizontals:
+            yc = (stroke.y0 + stroke.y1) / 2.0
+            if stroke.bbox.width <= span * 0.75:
+                continue
+            if abs(yc - y_top) > clearance + 1 and abs(yc - y_bottom) > clearance + 1:
+                continue
+            frame.append(stroke)
+            others = [h for h in horizontals if h is not stroke and h.bbox.width > 20]
+            if others and min(abs(yc - (h.y0 + h.y1) / 2.0) for h in others) <= 50:
+                shared.append(stroke)
+        frame_ids = set(id(s) for s in frame)
+        kept = [s for s in strokes if id(s) not in frame_ids]
+        # 外框和表格共用的顶边、底边，裁到表格内侧再留一份给表格。
+        inner_left = min(s.x0 for s in vgroups[1])
+        inner_right = max(s.x1 for s in vgroups[-2])
+        for stroke in shared:
+            clipped = stroke.copy().update_bbox((inner_left, stroke.y0, inner_right, stroke.y1))
+            kept.append(clipped)
+        if len(frame) < 4 or len(kept) < 4:
+            return [strokes]
+        parts = TablesConstructor._split_grid_gaps(Shapes(kept), 40)
+        parts.append(Shapes(frame))
+        return parts
+
+    @staticmethod
+    def _split_grid_gaps(strokes, gap):
+        '''Split one grid into separate tables when a vertical gap has no rows.'''
+        horizontals = [s for s in strokes if s.horizontal and s.bbox.width >= 8]
+        ys = sorted((s.y0 + s.y1) / 2.0 for s in horizontals)
+        if len(ys) < 2:
+            return [strokes]
+        def vertical_bridges(y_prev, y_next):
+            # 行高超过间隔阈值时，中间仍有竖线，这是同一张表的高行，不是两表之间的空隙。
+            for stroke in strokes:
+                if not stroke.vertical or stroke.bbox.height < 8:
+                    continue
+                if stroke.y0 <= y_prev + 2 and stroke.y1 >= y_next - 2:
+                    return True
+            return False
+
+        bands = [[ys[0], ys[0]]]
+        for y in ys[1:]:
+            if y - bands[-1][1] > gap and not vertical_bridges(bands[-1][1], y):
+                bands.append([y, y])
+            else:
+                bands[-1][1] = y
+        if len(bands) == 1:
+            return [strokes]
+        pieces = [[] for _ in bands]
+        for stroke in strokes:
+            if stroke.horizontal:
+                yc = (stroke.y0 + stroke.y1) / 2.0
+                for i, (y0, y1) in enumerate(bands):
+                    if y0 - 2 <= yc <= y1 + 2:
+                        pieces[i].append(stroke)
+                        break
+                continue
+            if not stroke.vertical:
+                continue
+            for i, (y0, y1) in enumerate(bands):
+                top = max(stroke.y0, y0 - 2)
+                bottom = min(stroke.y1, y1 + 2)
+                if bottom - top < 8:
+                    continue
+                if top <= stroke.y0 + 1 and bottom >= stroke.y1 - 1:
+                    pieces[i].append(stroke)
+                else:
+                    pieces[i].append(stroke.copy().update_bbox(
+                        (stroke.x0, top, stroke.x1, bottom)))
+        for piece in pieces:
+            verts = [s for s in piece if s.vertical and s.bbox.height >= 8]
+            if len(verts) < 2:
+                continue
+            x0 = min(s.x0 for s in verts)
+            x1 = max(s.x1 for s in verts)
+            for index, stroke in enumerate(piece):
+                if stroke.horizontal and (stroke.x0 < x0 - 1 or stroke.x1 > x1 + 1):
+                    piece[index] = stroke.copy().update_bbox((x0, stroke.y0, x1, stroke.y1))
+        parts = [Shapes(piece) for piece in pieces if len(piece) >= 4]
+        return parts or [strokes]
 
     def stream_tables(self, 
                 min_border_clearance:float, 

@@ -125,6 +125,8 @@ class Shapes(ElementCollection):
 
         # detect semantic type
         self._parse_semantic_type()
+        # 填空线比文字长，会被当成表格边框然后丢掉。没有竖线相连、又贴着基线的横线改回下划线。
+        self._reclaim_isolated_underlines()
 
 
     def assign_to_tables(self, tables:list):
@@ -221,6 +223,93 @@ class Shapes(ElementCollection):
         merged_shapes.extend(hyperlinks)
         return merged_shapes
 
+
+    def _reclaim_isolated_underlines(self):
+        '''Treat a lone baseline rule as an underline, including the blank tail.
+
+        A form line often runs past the glyphs. That makes it look like a table
+        border, so it is neither drawn as a border nor applied as an underline.
+        A real table rule is connected to a vertical stroke and stays a border.
+        '''
+        from ..text.Line import Line
+
+        lines = [block for block in self.parent.blocks if isinstance(block, Line)]
+        if not lines:
+            return
+        verticals = [shape for shape in self.strokes
+                     if shape.vertical and shape.bbox.height >= 8]
+        for stroke in self.strokes:
+            if not stroke.horizontal or stroke.bbox.width < 20:
+                continue
+            if any(stroke.bbox.intersects(v.get_expand_bbox(2.0)) for v in verticals):
+                continue
+            target = None
+            best = 3.0
+            stroke_y = (stroke.bbox.y0 + stroke.bbox.y1) / 2.0
+            for line in lines:
+                if abs(stroke_y - line.bbox.y1) > best:
+                    continue
+                overlaps = stroke.bbox.x0 <= line.bbox.x1 + 8 and stroke.bbox.x1 >= line.bbox.x0 - 2
+                if not overlaps:
+                    continue
+                target = line
+                best = abs(stroke_y - line.bbox.y1)
+            if target is None:
+                continue
+            # 只保留下划线，避免再被收进表格线。
+            # 超出文字的空白补进同一个 span，后面会和文字上的下划线合成一段，而不是再画一条前导线。
+            stroke._potential_type = RectType.UNDERLINE.value
+            if stroke.bbox.x1 > target.bbox.x1 + 4:
+                self._extend_line_under_stroke(target, stroke.bbox.x1)
+
+    @staticmethod
+    def _extend_line_under_stroke(line, x1):
+        '''Append spaces so the underline run reaches ``x1``.'''
+        from ..text.Char import Char
+        from ..text.TextSpan import TextSpan
+
+        span = None
+        for item in line.spans:
+            if isinstance(item, TextSpan) and item.chars:
+                span = item
+        if span is None:
+            return
+        # 不换行空格在字库里是全角，Word/WPS 却常按半角来排，按全角计数下划线会短一半。
+        # 个数按普通空格的宽度来，再在写出时把整段锁到这条横线的右端。
+        space_w = Shapes._fill_space_width(span)
+        cursor = line.bbox.x1
+        if x1 - cursor < space_w * 0.6:
+            return
+        count = max(1, int(round((x1 - cursor) / space_w)))
+        y0, y1 = line.bbox.y0, line.bbox.y1
+        for i in range(count):
+            width = space_w if i < count - 1 else max(x1 - cursor, 0.5)
+            span.chars.append(Char({
+                'bbox': (cursor, y0, cursor + width, y1),
+                'c': '\u00a0',
+            }))
+            cursor += width
+        span.update_bbox((span.bbox.x0, span.bbox.y0, cursor, span.bbox.y1))
+        line.update_bbox((line.bbox.x0, line.bbox.y0, max(line.bbox.x1, cursor), line.bbox.y1))
+
+    @staticmethod
+    def _fill_space_width(span):
+        '''Width of one normal space. Editors usually give a non-breaking space this width, not the full-width glyph.'''
+        import fitz
+        from ..common import constants
+
+        size = span.size or 12
+        try:
+            if span.font == constants.DEFAULT_CHINESE_FONT_NAME:
+                font = constants.DEFAULT_CHINESE_FONT_OBJ
+            else:
+                font = fitz.Font(fontname=span.font or 'helv')
+            width = font.text_length(' ', fontsize=size)
+            if width >= 0.5:
+                return width
+        except Exception:
+            pass
+        return size * 0.5
 
     def _parse_semantic_type(self):
         ''' Detect shape type based on the position to text blocks.

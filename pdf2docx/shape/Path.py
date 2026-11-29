@@ -397,7 +397,9 @@ class Path:
             for j in range(len(ys)-1):
                 x0, x1 = xs[i], xs[i+1]
                 y0, y1 = ys[j], ys[j+1]
-                if x1-x0 < 0.5 or y1-y0 < 0.5:
+                # 0.15pt 以下多半是矩形接缝。0.25pt 左右的细表格线要留下，
+                # 否则线框表只剩外框，列间隙会被当成双栏。
+                if x1-x0 < 0.15 or y1-y0 < 0.15:
                     continue
                 cx, cy = (x0+x1)/2.0, (y0+y1)/2.0
                 cover = sum(1 for rect in rects if rect.contains(fitz.Point(cx, cy)))

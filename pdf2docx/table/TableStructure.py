@@ -606,14 +606,23 @@ class TableStructure:
         n_row, n_col = cell.merged_cells 
         if n_row==1 and n_col==1: return
 
-        # unset merging status if invalid merging region
+        # 行列同时合并的区域不成立时，不要把这一行里已经成立的横向合并也拆掉。
+        # 外框比内部格子高出一截时，上面那一行没有竖线，图和标题应该落在同一格。
         if not self._is_valid_region(i, i+n_row, j, j+n_col):
-            for m in range(i, i+n_row):
-                for n in range(j, j+n_col):
-                    target = self.cells[m][n]
-                    if target.is_merged: target.merged_cells = (1, 1)
-            # reset current cell
-            cell.merged_cells = (1, 1)        
+            if n_col > 1 and self._is_valid_region(i, i+1, j, j+n_col):
+                cell.merged_cells = (1, n_col)
+                for n in range(j+1, j+n_col):
+                    self.cells[i][n].merged_cells = (0, 0)
+            elif n_row > 1 and self._is_valid_region(i, i+n_row, j, j+1):
+                cell.merged_cells = (n_row, 1)
+                for m in range(i+1, i+n_row):
+                    self.cells[m][j].merged_cells = (0, 0)
+            else:
+                for m in range(i, i+n_row):
+                    for n in range(j, j+n_col):
+                        target = self.cells[m][n]
+                        if target.is_merged: target.merged_cells = (1, 1)
+                cell.merged_cells = (1, 1)        
 
 
     def _is_valid_region(self, row_start:int, row_end:int, col_start:int, col_end:int):

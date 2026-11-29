@@ -222,6 +222,16 @@ class Blocks(ElementCollection):
             else:
                 tables_have_blocks.append(table)
 
+        # 外框里的文字都进了内表时，外框没有任何块，会被丢掉，外侧边框就没了。
+        kept_ids = set(id(table) for table in tables_have_blocks)
+        for table in tables:
+            if id(table) in kept_ids:
+                continue
+            if not (table.is_lattice_table_block and table.num_rows == 1 and table.num_cols == 1):
+                continue
+            if any(table.bbox.contains(other.bbox) for other in tables_have_blocks):
+                tables_have_blocks.append(table)
+
         # sort in natural reading order and update layout blocks
         # blocks.extend(tables)
         blocks.extend(tables_have_blocks)
@@ -390,11 +400,12 @@ class Blocks(ElementCollection):
                 # 用换行符代替space_before/after，便于编辑
                 before_enter_num, after_enter_num = 0, 0
                 block_after_space = 0.0
-                if block.before_space >= 10:
+                # 大约一行的间距留给段落间距。再小的空隙也换成换行，列表每一条前面都会多一个空行。
+                if block.before_space >= 30:
                     before_enter_num = int(block.before_space / 10)
                     block.before_space = block.before_space - 10 * before_enter_num
 
-                if block.after_space >= 10:
+                if block.after_space >= 30:
                     after_enter_num = int(block.after_space / 10)
                     block.after_space = 0.0
                     block_after_space = block.after_space - 10 * after_enter_num

@@ -360,7 +360,7 @@ class TextBlock(Block):
             # set tab stops to ensure line position
             for pos in self.tab_stops:
                 pf.tab_stops.add_tab_stop(Pt(self.left_space + pos))
-            
+
             # adjust right indent
             d = lower_round(self.right_space/constants.ITP, 1)
             pf.right_indent = Inches(d)

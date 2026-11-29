@@ -84,7 +84,7 @@ class Converter:
             'min_section_height'             : 20.0,   # The minimum height of a valid section.
             'connected_border_tolerance'     : 0.5,    # two borders are intersected if the gap lower than this value
             'max_border_width'               : 6.0,    # max border width
-            'min_border_clearance'           : 2.0,    # the minimum allowable clearance of two borders
+            'min_border_clearance'           : 2.5,    # two borders closer than this are the same line; absorbs a thick rule seen as two edges
             'float_image_ignorable_gap'      : 5.0,    # float image if the intersection exceeds this value
             'page_margin_factor_top'         : 0.5,    # [0,1] reduce top margin by factor
             'page_margin_factor_bottom'      : 0.5,    # [0,1] reduce bottom margin by factor

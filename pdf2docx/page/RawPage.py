@@ -969,6 +969,12 @@ class RawPage(BasePage, ABC):
                 if section:
                     sections.append(section)
 
+        # 接近版心宽度的线框表。这类表的列间隙靠近页面中线，会被后面的双栏判断切开。
+        # 只收「又宽又像网格」的区域；单栏里的窄表、普通双栏正文不会进这个列表。
+        full_width_table_ranges = self._full_width_lattice_y_ranges(
+            X0, X1, settings['connected_border_tolerance']
+        )
+
         # check section row by row
         pre_num_col = 1
         y_ref = Y0  # to calculate v-distance between sections
@@ -1120,6 +1126,14 @@ class RawPage(BasePage, ABC):
                 combine.extend(row)
                 if len(combine.group_by_columns(sorted=False)) == 1: current_num_col = 1
 
+            # 满宽线框表保持单栏，避免在解析边框之前被切成多段。
+            # 宽度不够的表（例如双栏中某一栏里的表）不在范围内，双栏判断保持原样。
+            row_y0, row_y1 = row.bbox.y0, row.bbox.y1
+            for table_y0, table_y1 in full_width_table_ranges:
+                if min(row_y1, table_y1) - max(row_y0, table_y0) > 0.5:
+                    current_num_col = 1
+                    break
+
             # finalize pre-section if different from the column count of previous section
             if current_num_col != pre_num_col:
                 # process pre-section
@@ -1147,6 +1161,52 @@ class RawPage(BasePage, ABC):
         #     print()
 
         return sections
+
+    @staticmethod
+    def _cluster_count(values, tol):
+        '''Count values that are farther apart than ``tol``.'''
+        if not values:
+            return 0
+        values = sorted(values)
+        count = 1
+        anchor = values[0]
+        for value in values[1:]:
+            if value - anchor > tol:
+                count += 1
+                anchor = value
+        return count
+
+    def _full_width_lattice_y_ranges(self, x0, x1, tolerance):
+        '''Y-ranges of explicit grids that span most of the content width.
+
+        A table cell gap near the page center is otherwise classified as a
+        two-column layout, and the table is split before its borders are parsed.
+        Tables sitting in a single column of a real two-column page are narrower
+        than this threshold and are left untouched.
+        '''
+        content_width = x1 - x0
+        strokes = self.shapes.table_strokes
+        if content_width <= 1 or not strokes:
+            return []
+
+        ranges = []
+        for group in strokes.group_by_connectivity(dx=tolerance, dy=tolerance):
+            bbox = group.bbox
+            # 0.7：整页表通常占满版心；双栏里某一栏的表大约只有一半宽。
+            if bbox.width < content_width * 0.7 or bbox.height < 20:
+                continue
+            xs, ys = [], []
+            for stroke in group:
+                if not isinstance(stroke, Stroke):
+                    continue
+                if stroke.horizontal and stroke.bbox.width >= 8:
+                    ys.append((stroke.y0 + stroke.y1) / 2.0)
+                elif stroke.vertical and stroke.bbox.height >= 8:
+                    xs.append((stroke.x0 + stroke.x1) / 2.0)
+            # 页框只有两条横线和两条竖线。至少 3 条不同位置的横线和竖线才是网格。
+            if self._cluster_count(xs, 3.0) >= 3 and self._cluster_count(ys, 3.0) >= 3:
+                ranges.append((bbox.y0 - 1.0, bbox.y1 + 1.0))
+        return ranges
 
     @staticmethod
     def _create_section(num_col: int, elements: Collection, h_range: tuple, y_ref: float):

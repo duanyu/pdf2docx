@@ -149,6 +149,22 @@ def set_char_scaling(p_run, scale:float=1.0):
         parse_xml(r'<w:w {} w:val="{}"/>'.format(nsdecls('w'), 100*scale)))
 
 
+def set_fit_text(p_run, width:float, fit_id:int=1):
+    '''Fit a run into an exact width.
+
+    Word measures this in twips. Used for a fill-in underline whose glyph width
+    differs between the font file and the editor.
+
+    Args:
+        p_run (docx.text.run.Run): Proxy object wrapping <w:r> element.
+        width (float): Target width in Pt.
+        fit_id (int): Identifier grouping runs that share one fit width.
+    '''
+    twips = max(1, int(round(width * 20)))
+    p_run._r.get_or_add_rPr().append(
+        parse_xml(r'<w:fitText {} w:val="{}" w:id="{}"/>'.format(nsdecls('w'), twips, fit_id)))
+
+
 def set_char_spacing(p_run, space:float=0.0):
     '''Set character spacing. 
     
