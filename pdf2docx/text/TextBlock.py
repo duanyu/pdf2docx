@@ -324,6 +324,21 @@ class TextBlock(Block):
         .. note::
             The left position of paragraph is set by paragraph indent, rather than ``TAB`` stop.
         '''
+        # 从上到下的竖排交给单元格的 textDirection。
+        # 只留左右间隔：外边距在单元格上，列与列之间用段前距。不算上边距。
+        if self.is_top_to_bottom:
+            self.before_space = getattr(self, 'column_gap_before', 0.0) or 0.0
+            self.after_space = 0.0
+            self.left_space = 0.0
+            self.right_space = 0.0
+            self.first_line_space = 0.0
+            self.line_space_type = 1
+            self.line_space = constants.DEFAULT_LINE_SPACING
+            self.alignment = TextAlignment.LEFT
+            for line in self.lines:
+                line.line_break = 0
+                line.tab_stop = 0
+
         pf = docx.reset_paragraph_format(p)
         # ------------------------------------
         # vertical spacing

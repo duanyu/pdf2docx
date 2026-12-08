@@ -456,11 +456,20 @@ class TextSpan(Element):
                     split_at -= 1
                 body, pads = text[:split_at], text[split_at:]
                 docx_run = None
-                if body:
-                    docx_run = paragraph.add_run(body)
+                # 竖排里 wmode=0 的半角字（如 2024）是侧的，汉字保持正向。
+                # 拆成一字一个 run，并补上字距，否则侧过来的字高大于步进，会叠在一起。
+                line = self.parent
+                stack_chars = bool(body) and len(body) > 1 and \
+                    getattr(line, 'is_top_to_bottom', False) and not line.glyphs_upright
+                pieces = list(body) if stack_chars else ([body] if body else [])
+                for index, piece in enumerate(pieces):
+                    docx_run = paragraph.add_run(piece)
                     self._set_text_format(docx_run)
-                    if self.char_spacing:
-                        docx.set_char_spacing(docx_run, self.char_spacing)
+                    space = self.char_spacing or 0.0
+                    if stack_chars:
+                        space += self._sideways_gap(index)
+                    if space:
+                        docx.set_char_spacing(docx_run, space)
                 if pads:
                     pad_run = paragraph.add_run(pads)
                     self._set_text_format(pad_run)
@@ -474,6 +483,22 @@ class TextSpan(Element):
         # set charters spacing
         if self.char_spacing:
             docx.set_char_spacing(docx_run, self.char_spacing)
+
+    def _sideways_gap(self, index):
+        '''Extra advance for a sideways half-width character in vertical text.
+
+        The PDF steps these glyphs by about half an em, but the rotated glyph
+        is about one em tall, so the default advance makes them overlap.
+        '''
+        if not self.chars or index < 0 or index >= len(self.chars):
+            return 0.0
+        this = self.chars[index]
+        if index + 1 < len(self.chars):
+            step = abs(self.chars[index + 1].bbox.y0 - this.bbox.y0)
+        else:
+            step = this.bbox.height
+        return round(max(self.size - step, 0.0), 1)
+
 
     def _stretch_fill_spaces(self, docx_run, count):
         '''Match the fill-space run to the width those spaces occupy in the PDF.'''

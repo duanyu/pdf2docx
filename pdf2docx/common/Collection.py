@@ -84,7 +84,49 @@ class Collection(BaseCollection, IText):
     def text_direction(self):
         '''Get text direction. All instances must have same text direction.''' 
         res = set(instance.text_direction for instance in self._instances)
-        return list(res)[0] if len(res)==1 else TextDirection.MIX 
+        return list(res)[0] if len(res)==1 else TextDirection.MIX
+
+
+    def top_to_bottom_glyph_upright(self):
+        '''Whether top-to-bottom text keeps upright glyphs.
+
+        PyMuPDF ``wmode`` 1 is upright vertical writing. ``wmode`` 0 on a
+        top-to-bottom line is a rotated horizontal glyph. A cell can mix
+        both, so the majority of characters decides the cell direction.
+
+        Returns:
+            bool or None: True when upright glyphs dominate, False when
+            rotated glyphs dominate, None when there is no such text.
+        '''
+        upright = rotated = 0
+
+        def walk(obj):
+            nonlocal upright, rotated
+            lines = getattr(obj, 'lines', None)
+            if lines is not None:
+                for line in lines:
+                    walk(line)
+                return
+            if getattr(obj, 'is_top_to_bottom', False) and hasattr(obj, 'wmode'):
+                text = getattr(obj, 'raw_text', None)
+                if text is None:
+                    text = getattr(obj, 'text', '') or ''
+                n = len(text.strip()) or 1
+                if obj.wmode == 1:
+                    upright += n
+                else:
+                    rotated += n
+                return
+            instances = getattr(obj, '_instances', None)
+            if instances:
+                for item in instances:
+                    walk(item)
+
+        for item in self._instances:
+            walk(item)
+        if upright == 0 and rotated == 0:
+            return None
+        return upright >= rotated 
 
 
     def group(self, fun):
@@ -173,10 +215,13 @@ class Collection(BaseCollection, IText):
         fun = lambda a,b: a.vertically_align_with(b, factor=factor, text_direction=text_direction)
         groups = self.group(fun)
         
-        # increase in x-direction if sort
-        if sorted: 
-            idx = 3 if text_direction and self.is_vertical_text else 0
-            groups.sort(key=lambda group: group.bbox[idx])
+        # increase along the line-stacking direction if sort
+        if sorted:
+            if text_direction and self.is_top_to_bottom:
+                groups.sort(key=lambda group: -group.bbox.y0)
+            else:
+                idx = 3 if text_direction and self.is_vertical_text else 0
+                groups.sort(key=lambda group: group.bbox[idx])
 
         return groups
 
@@ -187,10 +232,14 @@ class Collection(BaseCollection, IText):
         fun = lambda a,b: a.horizontally_align_with(b, factor=factor, text_direction=text_direction)
         groups = self.group(fun)
 
-        # increase in y-direction if sort
-        if sorted: 
-            idx = 0 if text_direction and self.is_vertical_text else 1
-            groups.sort(key=lambda group: group.bbox[idx])
+        # increase along the reading order of rows if sort
+        if sorted:
+            if text_direction and self.is_top_to_bottom:
+                # columns are rows in vertical writing, and the next column is to the left
+                groups.sort(key=lambda group: -group.bbox.x0)
+            else:
+                idx = 0 if text_direction and self.is_vertical_text else 1
+                groups.sort(key=lambda group: group.bbox[idx])
 
         return groups
 
@@ -200,10 +249,13 @@ class Collection(BaseCollection, IText):
         fun = lambda a,b: a.in_same_row(b)
         groups = self.group(fun)
 
-        # increase in y-direction if sort
-        if sorted: 
-            idx = 0 if text_direction and self.is_vertical_text else 1
-            groups.sort(key=lambda group: group.bbox[idx])
+        # increase along the reading order of rows if sort
+        if sorted:
+            if text_direction and self.is_top_to_bottom:
+                groups.sort(key=lambda group: -group.bbox.x0)
+            else:
+                idx = 0 if text_direction and self.is_vertical_text else 1
+                groups.sort(key=lambda group: group.bbox[idx])
 
         return groups
 
@@ -214,6 +266,8 @@ class Collection(BaseCollection, IText):
         '''
         if self.is_horizontal_text:
             self._instances.sort(key=lambda e: (e.bbox.y0, e.bbox.x0, e.bbox.x1))
+        elif self.is_top_to_bottom:
+            self._instances.sort(key=lambda e: (-e.bbox.x0, e.bbox.y0, e.bbox.y1))
         else:
             self._instances.sort(key=lambda e: (e.bbox.x0, e.bbox.y1, e.bbox.y0))
         return self
@@ -223,7 +277,9 @@ class Collection(BaseCollection, IText):
         '''Sort collection instances in a physical with text direction considered, e.g.
             for normal reading direction: from left to right.
         '''
-        if not self.is_vertical_text:
+        if self.is_top_to_bottom:
+            self._instances.sort(key=lambda e: (e.bbox.y0, -e.bbox.x0, e.bbox.y1))
+        elif not self.is_vertical_text:
             self._instances.sort(key=lambda e: (e.bbox.x0, e.bbox.y0, e.bbox.x1))
         else:
             self._instances.sort(key=lambda e: (e.bbox.y1, e.bbox.x0, e.bbox.y0))

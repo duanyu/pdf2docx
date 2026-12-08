@@ -395,7 +395,11 @@ class Blocks(ElementCollection):
         cell_layout = isinstance(self.parent, Cell)
         for block in self._instances:
             # make paragraphs
-            if block.is_text_image_block:                
+            if block.is_text_image_block:
+                # 竖排行头的横向空隙不是段前空行，空行会在格子里多出一列。
+                if cell_layout and block.is_text_block and block.is_top_to_bottom:
+                    block.before_space = 0.0
+                    block.after_space = 0.0
                 # new paragraph
                 # 用换行符代替space_before/after，便于编辑
                 before_enter_num, after_enter_num = 0, 0

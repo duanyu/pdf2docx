@@ -97,12 +97,29 @@ class Line(Element):
         Returns:
             TextDirection: Text direction of this line.
         '''
-        if self.dir[0] == 1.0:
+        # PyMuPDF writes vertical CJK as dir=(0, 1): top to bottom.
+        # dir=(0, -1) is the other vertical direction, bottom to top.
+        if abs(self.dir[0]-1.0)<1e-3 and abs(self.dir[1])<1e-3:
             return TextDirection.LEFT_RIGHT
-        elif self.dir[1] == -1.0:
+        elif abs(self.dir[1]+1.0)<1e-3 and abs(self.dir[0])<1e-3:
             return TextDirection.BOTTOM_TOP
+        elif abs(self.dir[1]-1.0)<1e-3 and abs(self.dir[0])<1e-3:
+            return TextDirection.TOP_BOTTOM
         else:
             return TextDirection.IGNORE
+
+
+    @property
+    def glyphs_upright(self):
+        '''Whether the glyphs themselves stay upright.
+
+        ``wmode`` 1 is vertical writing mode: characters are placed downward
+        but each glyph keeps its normal orientation. ``wmode`` 0 with a
+        vertical ``dir`` means the horizontal glyphs were rotated.
+        '''
+        if not self.is_top_to_bottom:
+            return True
+        return self.wmode == 1
 
 
     def strip(self):

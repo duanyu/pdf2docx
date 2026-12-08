@@ -199,10 +199,55 @@ class Cell(Layout):
         # ---------------------
         # NOTE: the start position of a table is based on text in cell, rather than
         # left border of table. They're almost aligned if left-margin of cell is zero.
-        docx.set_cell_margins(docx_cell, start=0, end=0, left=0, right=0)
-
-        # set vertical direction if contained text blocks are in vertical direction
-        if self.blocks.is_vertical_text:
-            docx.set_vertical_cell_direction(docx_cell)
+        # tbRl 会把整格文字都转侧。汉字要正向，用 tbRlV。
+        # 半角数字在 tbRlV 里侧排，字距在 run 上单独拉开。
+        if self.blocks.is_top_to_bottom:
+            upright = self.blocks.top_to_bottom_glyph_upright()
+            direction = 'tbRlV' if upright else 'tbRl'
+            docx.set_vertical_cell_direction(docx_cell, direction)
+            left_pt, right_pt = self._apply_top_to_bottom_side_space()
+            docx.set_cell_margins(
+                docx_cell,
+                start=0,
+                end=0,
+                left=int(round(left_pt * 20)),
+                right=int(round(right_pt * 20)),
+            )
+        else:
+            docx.set_cell_margins(docx_cell, start=0, end=0, left=0, right=0)
+            if self.blocks.is_vertical_text:
+                docx.set_vertical_cell_direction(docx_cell, direction='btLr')
 
         return docx_cell
+
+
+    def _apply_top_to_bottom_side_space(self):
+        '''Inset top-to-bottom text by its left and right gaps inside the cell.
+
+        Columns are ordered right to left when written. The gap between a column
+        and the one on its right is paragraph spacing. Left and right margins are
+        the outer horizontal gaps. The distance to the top of the cell is not applied.
+        '''
+        columns = [block for block in self.blocks
+                   if block.is_text_block and block.is_top_to_bottom]
+        columns.sort(key=lambda block: -block.bbox.x0)
+        if not columns:
+            return 0.0, 0.0
+
+        cell = self.working_bbox
+        left = max(min(block.bbox.x0 for block in columns) - cell.x0, 0.0)
+        right = max(cell.x1 - max(block.bbox.x1 for block in columns), 0.0)
+        available = max(cell.width - 4.0, 0.0)
+        if left + right > available and left + right > 0:
+            scale = available / (left + right)
+            left *= scale
+            right *= scale
+
+        previous = None
+        for block in columns:
+            if previous is None:
+                block.column_gap_before = 0.0
+            else:
+                block.column_gap_before = max(previous.bbox.x0 - block.bbox.x1, 0.0)
+            previous = block
+        return left, right

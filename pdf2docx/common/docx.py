@@ -576,10 +576,11 @@ def set_vertical_cell_direction(cell:_Cell, direction:str='btLr'):
         https://stackoverflow.com/questions/47738013/how-to-rotate-text-in-table-cells
     
     Args:
-        direction (str): Either "tbRl" (top to bottom) or "btLr" (bottom to top).
+        direction (str): ``tbRl`` rotates glyphs, ``tbRlV`` keeps them upright,
+            ``btLr`` is bottom to top.
     '''
     tc = cell._tc
     tcPr = tc.get_or_add_tcPr()
     textDirection = OxmlElement('w:textDirection')
-    textDirection.set(qn('w:val'), direction)  # btLr tbRl
+    textDirection.set(qn('w:val'), direction)  # btLr tbRl tbRlV
     tcPr.append(textDirection)
