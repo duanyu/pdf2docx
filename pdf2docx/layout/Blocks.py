@@ -13,7 +13,8 @@ from ..common import constants
 from ..common.Collection import ElementCollection
 from ..common.share import (BlockType, lower_round, rgb_value, is_list_item)
 from ..common.Block import Block
-from ..common.docx import (reset_paragraph_format, delete_paragraph)
+from ..common.docx import (reset_paragraph_format, delete_paragraph, set_paragraph_border)
+from ..shape.Shape import Stroke
 from ..text.TextBlock import TextBlock
 from ..text.TextSpan import TextSpan
 from ..text.Line import Line
@@ -393,7 +394,10 @@ class Blocks(ElementCollection):
 
         pre_table = False
         cell_layout = isinstance(self.parent, Cell)
-        for block in self._instances:
+        rule_groups = self._free_horizontal_rule_groups()
+        for block_index, block in enumerate(self._instances):
+            for stroke, space_before in rule_groups[block_index]:
+                self._make_horizontal_rule(doc, stroke, space_before)
             # make paragraphs
             if block.is_text_image_block:
                 # 竖排行头的横向空隙不是段前空行，空行会在格子里多出一列。
@@ -453,7 +457,10 @@ class Blocks(ElementCollection):
                 # https://github.com/dothinking/pdf2docx/issues/76 
                 if cell_layout:
                     delete_paragraph(doc.paragraphs[-1])
-       
+
+        for stroke, space_before in rule_groups[-1]:
+            self._make_horizontal_rule(doc, stroke, space_before)
+
         # NOTE: If a table is at the end of a page, a new paragraph will be automatically 
         # added by the rending engine, e.g. MS Word, which resulting in an unexpected
         # page break. The solution is to never put a table at the end of a page, so add
@@ -471,6 +478,234 @@ class Blocks(ElementCollection):
             reset_paragraph_format(p, Pt(constants.MIN_LINE_SPACING)) # a small line height
 
   
+    def _content_bboxes(self):
+        '''Tables, text and images this line must not overlap.
+
+        Column-level blocks already cover text and pictures inside a table, because
+        the table bbox contains them. Floating pictures sit outside the flow.
+        '''
+        page = self._page_ancestor()
+        boxes = []
+        if page is None:
+            blocks = self._instances
+            floats = self._floating_image_blocks
+        else:
+            blocks = []
+            for section in page.sections:
+                for column in section:
+                    blocks.extend(column.blocks)
+            floats = page.float_images
+
+        for block in blocks:
+            if block.bbox.get_area() <= 0:
+                continue
+            boxes.append(block.bbox)
+        for image in floats:
+            if image.bbox.get_area() <= 0:
+                continue
+            boxes.append(image.bbox)
+        return boxes
+
+
+    def _page_ancestor(self):
+        node = self.parent
+        seen = set()
+        while node is not None and id(node) not in seen:
+            seen.add(id(node))
+            if hasattr(node, "float_images") and hasattr(node, "sections"):
+                return node
+            node = getattr(node, "parent", None)
+        return None
+
+
+    def _corner_reference_box(self):
+        '''Page box, or the column box when the page is not on the parent chain.
+
+        Columns are stored in a plain collection, so ``Column.parent`` is empty
+        and the page cannot be reached from here. The column box still contains
+        the corner ticks, because those ticks are what stretch it to the page edge.
+        '''
+        node = self.parent
+        seen = set()
+        while node is not None and id(node) not in seen:
+            seen.add(id(node))
+            width = getattr(node, "width", 0) or 0
+            height = getattr(node, "height", 0) or 0
+            if width > 0 and height > 0 and hasattr(node, "sections"):
+                return (0.0, 0.0, width, height)
+            node = getattr(node, "parent", None)
+
+        box = getattr(self.parent, "bbox", None)
+        if box is None or box.width <= 0 or box.height <= 0:
+            return None
+        return (box.x0, box.y0, box.x1, box.y1)
+
+
+    def _page_corner_fold_ids(self, shapes):
+        '''Short L-shaped ticks in the four page corners.
+
+        Book pages often draw a corner ornament as one short horizontal stroke
+        joined to one short vertical stroke. Both arms stay inside a small
+        square at the corner. A footnote rule is longer and sits in the text
+        block, so it does not qualify.
+        '''
+        box = self._corner_reference_box()
+        if box is None:
+            return set()
+        x0, y0, x1, y1 = box
+        # This book's arms are about 37pt. 60pt still leaves the footnote rule
+        # (x starts near 90, about 95pt above the bottom edge) outside.
+        reach = 60.0
+        strokes = [
+            shape for shape in shapes
+            if isinstance(shape, Stroke) and (shape.horizontal or shape.vertical)
+        ]
+
+        def corners_of(stroke):
+            sx0, sy0, sx1, sy1 = stroke.bbox
+            found = []
+            if sx1 <= x0 + reach and sy1 <= y0 + reach:
+                found.append("tl")
+            if sx0 >= x1 - reach and sy1 <= y0 + reach:
+                found.append("tr")
+            if sx1 <= x0 + reach and sy0 >= y1 - reach:
+                found.append("bl")
+            if sx0 >= x1 - reach and sy0 >= y1 - reach:
+                found.append("br")
+            return found
+
+        grouped = {"tl": [], "tr": [], "bl": [], "br": []}
+        for stroke in strokes:
+            for name in corners_of(stroke):
+                grouped[name].append(stroke)
+
+        folded = set()
+        tol = 3.0
+        for group in grouped.values():
+            horizontals = [stroke for stroke in group if stroke.horizontal]
+            verticals = [stroke for stroke in group if stroke.vertical]
+            for horizontal in horizontals:
+                hy = (horizontal.y0 + horizontal.y1) / 2.0
+                for vertical in verticals:
+                    vx = (vertical.x0 + vertical.x1) / 2.0
+                    if vx < horizontal.x0 - tol or vx > horizontal.x1 + tol:
+                        continue
+                    if hy < vertical.y0 - tol or hy > vertical.y1 + tol:
+                        continue
+                    folded.add(id(horizontal))
+                    folded.add(id(vertical))
+        return folded
+
+
+    def _free_horizontal_rule_groups(self):
+        '''Horizontal strokes that miss every table, text block and image.
+
+        Each group is aligned with a block: rules in group ``i`` are drawn just
+        before that block. The last group is drawn after the final block.
+        Spacing already stored on the following block is split so the rule sits
+        in the existing gap instead of pushing the rest of the page down.
+        '''
+        count = len(self._instances)
+        groups = [[] for _ in range(count + 1)]
+        shapes = getattr(self.parent, "shapes", None)
+        if not shapes:
+            return groups
+
+        obstacles = self._content_bboxes()
+        corner_folds = self._page_corner_fold_ids(shapes)
+        rules = []
+        for shape in shapes:
+            if not isinstance(shape, Stroke) or not shape.horizontal:
+                continue
+            if shape.width <= 0 or shape.bbox.width < 1:
+                continue
+            if id(shape) in corner_folds:
+                continue
+            if any(shape.bbox.intersects(bbox) for bbox in obstacles):
+                continue
+            rules.append(shape)
+        rules.sort(key=lambda stroke: (stroke.y0, stroke.x0))
+
+        for stroke in rules:
+            slot = count
+            for index, block in enumerate(self._instances):
+                if stroke.y0 < block.bbox.y0:
+                    slot = index
+                    break
+            groups[slot].append(stroke)
+
+        for index, strokes in enumerate(groups[:-1]):
+            block = self._instances[index]
+            placed = []
+            for stroke in strokes:
+                height = max(stroke.width, constants.MIN_LINE_SPACING)
+                if block.before_space > 0:
+                    previous_bottom = block.bbox.y0 - block.before_space
+                    space_before = max(0.0, stroke.y0 - previous_bottom)
+                    block.before_space = max(0.0, block.before_space - space_before - height)
+                elif index > 0 and self._instances[index - 1].after_space > 0:
+                    previous = self._instances[index - 1]
+                    space_before = max(0.0, stroke.y0 - previous.bbox.y1)
+                    previous.after_space = space_before
+                    space_before = 0.0
+                    block.before_space = max(0.0, block.bbox.y0 - stroke.y1 - height)
+                else:
+                    space_before = 0.0
+                placed.append((stroke, space_before))
+            groups[index] = placed
+
+        if self._instances:
+            anchor = self._instances[-1].bbox.y1
+        else:
+            anchor = getattr(self.parent, "working_bbox", self.bbox).y0
+        groups[-1] = [
+            (stroke, max(0.0, stroke.y0 - anchor)) for stroke in groups[-1]
+        ]
+        return groups
+
+
+    def _make_horizontal_rule(self, doc, stroke, space_before):
+        '''Draw one horizontal stroke as a paragraph bottom border.'''
+        height = max(stroke.width, constants.MIN_LINE_SPACING)
+        if space_before >= 30:
+            enter_num = int(space_before / 10)
+            space_before = space_before - 10 * enter_num
+            if enter_num > 0:
+                gap = doc.add_paragraph()
+                gap_format = gap.paragraph_format
+                gap_format.line_spacing = Pt(10)
+                gap_format.space_before = Pt(0)
+                gap_format.space_after = Pt(0)
+                gap_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                run = gap.add_run('\n' * (enter_num - 1))
+                run.font.size = Pt(10)
+                run.font.name = 'Times New Roman'
+
+        paragraph = doc.add_paragraph()
+        paragraph_format = reset_paragraph_format(paragraph, line_spacing=Pt(round(height, 2)))
+        paragraph_format.space_before = Pt(max(round(space_before, 1), 0.0))
+        paragraph_format.space_after = Pt(0)
+        paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
+
+        container = getattr(self.parent, "working_bbox", None)
+        if container is not None:
+            paragraph_format.left_indent = Pt(max(0.0, round(stroke.x0 - container.x0, 1)))
+            paragraph_format.right_indent = Pt(max(0.0, round(container.x1 - stroke.x1, 1)))
+
+        # Keep the exact line height. An empty paragraph can collapse.
+        run = paragraph.add_run('\u200b')
+        run.font.size = Pt(round(height, 2))
+        run.font.name = 'Times New Roman'
+
+        # Eighths of a point, same limits as table borders.
+        sz = min(96, max(2, int(round(8 * stroke.width))))
+        color = '#{0:06X}'.format(stroke.color & 0xFFFFFF)
+        set_paragraph_border(
+            paragraph,
+            bottom={'sz': sz, 'val': 'single', 'color': color, 'space': '0'},
+        )
+
+
     def plot(self, page):
         '''Plot blocks in PDF page for debug purpose.'''
         for block in self._instances: block.plot(page)                

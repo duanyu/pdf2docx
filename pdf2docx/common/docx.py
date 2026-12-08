@@ -81,6 +81,33 @@ def delete_paragraph(paragraph):
     paragraph._p = paragraph._element = None
 
 
+def set_paragraph_border(p, **kwargs):
+    '''Set paragraph border, same attributes as ``set_cell_border``.
+
+    Args:
+        p (Paragraph): ``python-docx`` paragraph instance.
+        kwargs (dict): Dict with keys ``top``, ``left``, ``bottom``, ``right``.
+    '''
+    pPr = p._p.get_or_add_pPr()
+    pBdr = pPr.find(qn('w:pBdr'))
+    if pBdr is None:
+        pBdr = OxmlElement('w:pBdr')
+        pPr.append(pBdr)
+
+    for edge in ('top', 'left', 'bottom', 'right'):
+        edge_data = kwargs.get(edge)
+        if not edge_data:
+            continue
+        tag = 'w:{}'.format(edge)
+        element = pBdr.find(qn(tag))
+        if element is None:
+            element = OxmlElement(tag)
+            pBdr.append(element)
+        for key in ("sz", "val", "color", "space", "shadow"):
+            if key in edge_data:
+                element.set(qn('w:{}'.format(key)), str(edge_data[key]))
+
+
 def reset_paragraph_format(p, line_spacing:float=1.05):
     '''Reset paragraph format, especially line spacing.
 
