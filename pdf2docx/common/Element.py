@@ -20,6 +20,42 @@ from .share import IText
 from . import constants
 
 
+def near_text_baseline(text_bbox, rule_bbox, tol=None):
+    '''Whether a thin horizontal rule sits on the text baseline.
+
+    PDF underlines often only touch the glyph box. After coordinates are
+    rounded to 0.1 pt, that touch has no area, so a normal intersection test
+    misses it. A real separator usually sits farther below the line, so a
+    small baseline tolerance keeps those rules unchanged.
+    '''
+    if tol is None:
+        tol = constants.TINY_DIST
+    if text_bbox is None or rule_bbox is None:
+        return False
+    if rule_bbox.width <= 0 or rule_bbox.height <= 0:
+        return False
+    # 竖线、方块不是下划线。
+    if rule_bbox.height > rule_bbox.width or rule_bbox.height > max(3.0, tol * 4):
+        return False
+
+    x_overlap = min(text_bbox.x1, rule_bbox.x1) - max(text_bbox.x0, rule_bbox.x0)
+    if x_overlap <= 0:
+        return False
+
+    # 线的上沿要贴着文字底边：允许少量重叠，也允许四舍五入后的贴边或极小缝隙。
+    if rule_bbox.y0 > text_bbox.y1 + tol:
+        return False
+    if rule_bbox.y1 < text_bbox.y1 - tol:
+        return False
+
+    # 删除线穿过字的中部，中心会高于文字中线。
+    rule_mid = (rule_bbox.y0 + rule_bbox.y1) / 2.0
+    text_mid = (text_bbox.y0 + text_bbox.y1) / 2.0
+    if rule_mid < text_mid:
+        return False
+    return True
+
+
 class Element(IText):
     '''Boundary box with attribute in fitz.Rect type.'''
 

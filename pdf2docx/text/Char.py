@@ -13,7 +13,7 @@ Data structure refer to this `link <https://pymupdf.readthedocs.io/en/latest/tex
 
 
 from ..common.constants import INVALID_CHARS
-from ..common.Element import Element
+from ..common.Element import Element, near_text_baseline
 from ..shape.Shape import Shape
 
 
@@ -50,7 +50,12 @@ class Char(Element):
 
         # intersection?
         s = self.bbox & rect.bbox
-        if s.is_empty: return False
+        if s.is_empty:
+            # 下划线贴着字底时交集面积为 0，改看横向覆盖是否超过半个字。
+            if horizontal and near_text_baseline(self.bbox, rect.bbox):
+                x_overlap = min(self.bbox.x1, rect.bbox.x1) - max(self.bbox.x0, rect.bbox.x0)
+                return x_overlap > 0.5 * self.bbox.width
+            return False
         if horizontal: return s.width > 0.5*self.bbox.width
         return s.height > 0.5*self.bbox.height
 

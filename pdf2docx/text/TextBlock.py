@@ -31,6 +31,7 @@ from .Lines import Lines
 from ..image.ImageSpan import ImageSpan
 from ..common.share import (RectType, TextAlignment, lower_round)
 from ..common.Block import Block
+from ..common.Element import near_text_baseline
 from ..common.share import (rgb_component_from_name, lower_round)
 from ..common import constants
 from ..common import docx
@@ -161,13 +162,24 @@ class TextBlock(Block):
             if not shape.equal_to_type(RectType.HYPERLINK) and shape.is_determined: continue
 
             # any intersection with current block?
-            if not self.bbox.intersects(shape.bbox): continue
+            # 末行下划线可能只贴着段底边，面积相交会失败，再按基线 proximity 收一次。
+            if not self.bbox.intersects(shape.bbox) and not self._near_baseline_shape(shape):
+                continue
 
             # yes, then go further to lines in block
             if self.lines.parse_text_format(shape):
                 flag = True
 
         return flag
+
+    def _near_baseline_shape(self, shape):
+        '''True if ``shape`` is a baseline underline of any line in this block.'''
+        if near_text_baseline(self.bbox, shape.bbox):
+            return True
+        for line in self.lines:
+            if near_text_baseline(line.bbox, shape.bbox):
+                return True
+        return False
 
 
     def parse_horizontal_spacing(self, bbox,

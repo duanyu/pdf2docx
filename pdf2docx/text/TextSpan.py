@@ -31,7 +31,7 @@ import fitz, math, re
 from docx.shared import Pt, RGBColor
 from docx.oxml.ns import qn
 from .Char import Char
-from ..common.Element import Element
+from ..common.Element import Element, near_text_baseline
 from ..common.share import (RectType, rgb_value, rgb_component, decode)
 from ..common import constants
 from ..common import docx
@@ -271,7 +271,15 @@ class TextSpan(Element):
 
         # no, then add this span as it is
         # Note the case bool(intsec)=True but intsec.get_area()=0
-        if intsec.is_empty: return [self]
+        if intsec.is_empty:
+            # 贴着基线的下划线与字形框只共边，按横向重叠继续拆 span。
+            if not (horizontal and near_text_baseline(self.bbox, rect.bbox)):
+                return [self]
+            x0 = max(self.bbox.x0, rect.bbox.x0)
+            x1 = min(self.bbox.x1, rect.bbox.x1)
+            if x1 <= x0:
+                return [self]
+            intsec = fitz.Rect(x0, self.bbox.y0, x1, self.bbox.y1)
 
         # yes, then split spans:
         # - add new style to the intersection part

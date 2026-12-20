@@ -11,7 +11,8 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Pt
 from ..common import constants
 from ..common.Collection import ElementCollection
-from ..common.share import (BlockType, lower_round, rgb_value, is_list_item)
+from ..common.share import (BlockType, RectType, lower_round, rgb_value, is_list_item)
+from ..common.Element import near_text_baseline
 from ..common.Block import Block
 from ..common.docx import (reset_paragraph_format, delete_paragraph, set_paragraph_border)
 from ..shape.Shape import Stroke
@@ -505,6 +506,29 @@ class Blocks(ElementCollection):
             boxes.append(image.bbox)
         return boxes
 
+    def _text_bboxes(self):
+        '''Text blocks used to keep baseline underlines out of free rules.'''
+        page = self._page_ancestor()
+        if page is None:
+            blocks = self._instances
+        else:
+            blocks = []
+            for section in page.sections:
+                for column in section:
+                    blocks.extend(column.blocks)
+
+        boxes = []
+        for block in blocks:
+            if not getattr(block, "is_text_block", False):
+                continue
+            if block.bbox.get_area() <= 0:
+                continue
+            boxes.append(block.bbox)
+            for line in getattr(block, "lines", []):
+                if line.bbox.get_area() > 0:
+                    boxes.append(line.bbox)
+        return boxes
+
 
     def _page_ancestor(self):
         node = self.parent
@@ -611,6 +635,7 @@ class Blocks(ElementCollection):
             return groups
 
         obstacles = self._content_bboxes()
+        text_boxes = self._text_bboxes()
         corner_folds = self._page_corner_fold_ids(shapes)
         rules = []
         for shape in shapes:
@@ -620,7 +645,13 @@ class Blocks(ElementCollection):
                 continue
             if id(shape) in corner_folds:
                 continue
+            # 已经套到文字上的下划线/删除线，不要再画成独立横线。
+            if shape.equal_to_type(RectType.UNDERLINE) or shape.equal_to_type(RectType.STRIKE):
+                continue
             if any(shape.bbox.intersects(bbox) for bbox in obstacles):
+                continue
+            # 贴着字底但面积不相交的下划线，同样不要落成段后横线。
+            if any(near_text_baseline(bbox, shape.bbox) for bbox in text_boxes):
                 continue
             rules.append(shape)
         rules.sort(key=lambda stroke: (stroke.y0, stroke.x0))
