@@ -113,7 +113,7 @@ class Shapes(ElementCollection):
         # merge normal shapes if same filling color
         merged_shapes = self._merge_shapes(cleaned_shapes)
 
-        # convert Fill instance to Stroke if looks like stroke
+        # convert Fill instance to Stroke if it is thin and elongated
         shapes = []
         for shape in merged_shapes:
             if isinstance(shape, Fill):

@@ -281,15 +281,18 @@ class Fill(Shape):
         
         .. note::
             A Fill from shape point of view may be a Stroke from content point of view.
-            The criterion here is whether the width is smaller than defined ``max_border_width``.
+            The short side must be within ``max_border_width``, and the rectangle must
+            also be elongated. A compact mark such as a square can be thinner than
+            ``max_border_width`` on both sides, but it is not a line.
         '''
-        w = min(self.bbox.width, self.bbox.height)
+        short = min(self.bbox.width, self.bbox.height)
+        long = max(self.bbox.width, self.bbox.height)
+        min_aspect_ratio = 3.0
 
-        # not a stroke if exceed max border width
-        if w > max_border_width:
+        # not a stroke if the short side is too thick, or the box is not elongated
+        if short <= 0 or short > max_border_width or long / short < min_aspect_ratio:
             return None
-        else:
-            return Stroke({'width': w, 'color': self.color}).update_bbox(self.bbox)
+        return Stroke({'width': short, 'color': self.color}).update_bbox(self.bbox)
     
 
     @property
