@@ -243,7 +243,8 @@ class TableStructure:
         Args:
             fills (Shapes): Fill shapes representing cell shading.
         '''
-        if not self.cells: return self
+        if not self.cells or not self.cells[0]:
+            return self
 
         # check merged cells
         self._check_merging_status()
@@ -395,6 +396,9 @@ class TableStructure:
         # sort keys of borders -> table rows/cols coordinates
         y_rows = sorted(self.h_strokes)
         x_cols = sorted(self.v_strokes)
+        # 只有一行刻度或一列竖线时建不出格子，后面读空行会把整页丢掉。
+        if len(y_rows) < 2 or len(x_cols) < 2:
+            return []
 
         # each lattice is a cell
         cells = []
