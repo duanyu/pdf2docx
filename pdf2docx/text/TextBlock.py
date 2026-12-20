@@ -223,13 +223,21 @@ class TextBlock(Block):
         width_threshold = 0.5
         single_line_length = 25 #对于vlm，row count=1，所以加这个逻辑
         # if row_count==1 and self.alignment == TextAlignment.LEFT:
-        if self.alignment == TextAlignment.LEFT and ((row_count==1 and len(self.raw_text) < single_line_length) or self.bbox.width <= (width_threshold * bbox.width)):
+        short_left = row_count == 1 and len(self.raw_text) < single_line_length
+        # 长段落即使偏窄，也留给后面按右侧空隙决定是否保留右缩进
+        narrow_non_paragraph = self.bbox.width <= (
+            width_threshold * bbox.width
+        ) and not (self.is_paragraph and len(self.raw_text) >= single_line_length)
+        if self.alignment == TextAlignment.LEFT and (short_left or narrow_non_paragraph):
             # 比较窄的文本，不需要再加入right space了（方便编辑），vlm和pipeline都可以用
             self.right_space = 0
             
         elif self.alignment == TextAlignment.LEFT and self.is_paragraph:
-            # vlm模式下，放弃多栏，全都right space=0
-            self.right_space = 0
+            # 左对齐长段落：右侧空隙明显时保留右缩进，文字只占自身宽度
+            idx1, f = (2, 1.0) if self.is_horizontal_text else (1, -1.0)
+            right_gap = round((bbox[idx1] - self.bbox[idx1]) * f, 1)
+            if len(self.raw_text) < single_line_length or right_gap <= 20.0:
+                self.right_space = 0
 
         # elif row_count==1 and self.alignment == TextAlignment.RIGHT:
         elif self.alignment == TextAlignment.RIGHT and ((row_count==1 and len(self.raw_text) < single_line_length) or self.bbox.width <= (width_threshold * bbox.width)):
