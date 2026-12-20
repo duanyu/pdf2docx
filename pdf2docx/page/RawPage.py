@@ -1012,7 +1012,12 @@ class RawPage(BasePage, ABC):
                     # 符合要求，确实为双栏
                     pass
                 # Abstract的特殊逻辑
-                elif has_wide_col and hasattr(cols[0][0], "text") and cols[0][0].text.strip() == 'Abstract':
+                elif (
+                    has_wide_col
+                    and len(cols[0]) > 0
+                    and hasattr(cols[0][0], "text")
+                    and cols[0][0].text.strip() == "Abstract"
+                ):
                     pass
                 else:
                     # 否则为单栏
@@ -1052,9 +1057,21 @@ class RawPage(BasePage, ABC):
                     current_num_col = 2
 
                 # 额外处理左侧为小节标题的情况（中点不在中间）；但要filter目录的情况
-                if current_num_col > 2 and not any([is_toc_dots(col[0].text) for col in cols if hasattr(col[0], 'text')]):
-                    if has_wide_col and hasattr(cols[0][0], "text") and len(cols[0][0].text.strip()) > 0 and \
-                            cols[0][0].text.strip()[0] in ['1', '2', '3', '4', '5', '6', '7', '8', '9']:
+                if current_num_col > 2 and not any(
+                    [
+                        is_toc_dots(col[0].text)
+                        for col in cols
+                        if len(col) > 0 and hasattr(col[0], "text")
+                    ]
+                ):
+                    if (
+                        has_wide_col
+                        and len(cols[0]) > 0
+                        and hasattr(cols[0][0], "text")
+                        and len(cols[0][0].text.strip()) > 0
+                        and cols[0][0].text.strip()[0]
+                        in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+                    ):
                         first_col = Collection()
                         second_col = Collection()
                         for col in flat_cols:
@@ -1088,20 +1105,38 @@ class RawPage(BasePage, ABC):
             # the width of two columns shouldn't have significant difference
             # 避免table被误判
             elif current_num_col == 2:
-                u0, v0, u1, v1 = cols[0].bbox
-                m0, n0, m1, n1 = cols[1].bbox
-                x0 = (u1 + m0) / 2.0
-                c1, c2 = x0 - X0, X1 - x0  # column width
-                w1, w2 = u1 - u0, m1 - m0  # line width
-                f = 2.0
-                if not 1/f<=c1/c2<=f or w1/c1<0.33 or w2/c2<0.33:
-                    if hasattr(cols[0][0], "text") and len(cols[0][0].text.strip()) > 0 and (cols[0][0].text.strip()[0] in ['1', '2', '3', '4', '5', '6', '7', '8', '9'] or cols[0][0].text.strip() in ['Abstract', 'Acknowledgements', 'References']):
-                        # 小节标题、Abstract忽略
-                        pass
-                    elif hasattr(cols[1][0], "text") and len(cols[1][0].text.strip()) > 0 and cols[1][0].text.strip()[0] in ['1', '2', '3', '4', '5', '6', '7', '8', '9']:
-                        pass
-                    else:
-                        current_num_col = 1
+                # 任一侧为空时不能按双栏处理，否则后续 cols[i][0] 会越界
+                if len(cols) < 2 or len(cols[0]) == 0 or len(cols[1]) == 0:
+                    current_num_col = 1
+                else:
+                    u0, v0, u1, v1 = cols[0].bbox
+                    m0, n0, m1, n1 = cols[1].bbox
+                    x0 = (u1 + m0) / 2.0
+                    c1, c2 = x0 - X0, X1 - x0  # column width
+                    w1, w2 = u1 - u0, m1 - m0  # line width
+                    f = 2.0
+                    if not 1 / f <= c1 / c2 <= f or w1 / c1 < 0.33 or w2 / c2 < 0.33:
+                        if (
+                            hasattr(cols[0][0], "text")
+                            and len(cols[0][0].text.strip()) > 0
+                            and (
+                                cols[0][0].text.strip()[0]
+                                in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+                                or cols[0][0].text.strip()
+                                in ["Abstract", "Acknowledgements", "References"]
+                            )
+                        ):
+                            # 小节标题、Abstract忽略
+                            pass
+                        elif (
+                            hasattr(cols[1][0], "text")
+                            and len(cols[1][0].text.strip()) > 0
+                            and cols[1][0].text.strip()[0]
+                            in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+                        ):
+                            pass
+                        else:
+                            current_num_col = 1
 
             # process exceptions
             if pre_num_col == 2 and current_num_col == 1:
