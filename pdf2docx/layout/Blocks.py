@@ -408,12 +408,11 @@ class Blocks(ElementCollection):
                 # 用换行符代替space_before/after，便于编辑
                 before_enter_num, after_enter_num = 0, 0
                 block_after_space = 0.0
-                # 大约一行的间距留给段落间距。再小的空隙也换成换行，列表每一条前面都会多一个空行。
-                if block.before_space >= 30:
+                if block.before_space >= 10:
                     before_enter_num = int(block.before_space / 10)
                     block.before_space = block.before_space - 10 * before_enter_num
 
-                if block.after_space >= 30:
+                if block.after_space >= 10:
                     after_enter_num = int(block.after_space / 10)
                     block.after_space = 0.0
                     block_after_space = block.after_space - 10 * after_enter_num
@@ -667,7 +666,7 @@ class Blocks(ElementCollection):
     def _make_horizontal_rule(self, doc, stroke, space_before):
         '''Draw one horizontal stroke as a paragraph bottom border.'''
         height = max(stroke.width, constants.MIN_LINE_SPACING)
-        if space_before >= 30:
+        if space_before >= 10:
             enter_num = int(space_before / 10)
             space_before = space_before - 10 * enter_num
             if enter_num > 0:
