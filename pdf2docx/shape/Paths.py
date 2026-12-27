@@ -110,9 +110,34 @@ class Paths(Collection):
         # * it a table (or text style) if paths contained in `bbox` but excluded from `inner_bboxes`
         #   are all iso-oriented -> export iso-shapes, clip page image based on `inner_bboxes`;
         # * otherwise, it's a vector graphic -> clip page image (without any text) based on `bbox`
+        # A framed diagram can look like a table: the outer box is iso-oriented, while every
+        # curve sits inside inner contours. If the largest inner contour already covers most
+        # of that box, clip the whole region as one image instead of splitting cell fragments.
+        framed_vector_inner_ratio = 0.5
+
         def contained_in_inner_contours(path:Path, contours:list):
             for bbox in contours:
                 if fitz.Rect(bbox).contains(path.bbox): return True
+            return False
+
+        def rect_area(bbox):
+            x0, y0, x1, y1 = bbox
+            return max(0.0, float(x1) - float(x0)) * max(0.0, float(y1) - float(y0))
+
+        def is_framed_vector_graphic(bbox, inner_bboxes):
+            '''Outer frame looks like a table, but the content is one large vector drawing.'''
+            if not inner_bboxes:
+                return False
+            outer_area = rect_area(bbox)
+            if outer_area <= 0:
+                return False
+            max_inner_area = max(rect_area(inner_bbox) for inner_bbox in inner_bboxes)
+            if max_inner_area / outer_area < framed_vector_inner_ratio:
+                return False
+            outer = fitz.Rect(bbox)
+            for path in self._instances:
+                if path.bbox.intersects(outer) and not path.is_iso_oriented:
+                    return True
             return False
 
         # group every path to one of the detected bbox
@@ -126,7 +151,7 @@ class Paths(Collection):
         # check each group
         for (bbox, inner_bboxes), paths in zip(groups, group_paths): 
             # all iso-oriented paths -> it's a table, but might contain svg in cell as well
-            if paths.is_iso_oriented:
+            if paths.is_iso_oriented and not is_framed_vector_graphic(bbox, inner_bboxes):
                 iso_shapes.extend(paths.to_shapes())
                 for svg_bbox in inner_bboxes:
                     images.append(ie.clip_page_to_dict(bbox=fitz.Rect(svg_bbox),

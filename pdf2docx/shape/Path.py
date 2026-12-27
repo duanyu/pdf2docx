@@ -68,13 +68,45 @@ class L(Segment):
             is always 1.
         """
         strokes = []
+        start, end, stroke_width = self._visible_stroke(width)
         strokes.append({
-                'start': self.points[0],
-                'end'  : self.points[1],
-                'width': width,
+                'start': start,
+                'end'  : end,
+                'width': stroke_width,
                 'color': rgb_value(color)
             })
         return strokes
+
+    def _visible_stroke(self, width: float):
+        '''Restore a rule that is stored as a short stroke with a huge width.
+
+        PDF stroke width expands perpendicular to the path. A vertical table
+        border may therefore be a short horizontal segment whose width equals
+        the border length. Expanding that width in every direction turns the
+        rule into a large square, so rebuild the visible thin line instead.
+        '''
+        p0, p1 = self.points[0], self.points[1]
+        x0, y0 = float(p0[0]), float(p0[1])
+        x1, y1 = float(p1[0]), float(p1[1])
+        dx, dy = abs(x1 - x0), abs(y1 - y0)
+        length = self.length
+        start, end, stroke_width = (x0, y0), (x1, y1), width
+
+        # Ordinary borders are thin. Only rewrite a stroke that is both much
+        # wider than its path and thicker than a normal table rule.
+        if width > 6.0 and length > 0 and width >= 3.0 * length:
+            cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+            half = width / 2.0
+            if dy <= 1e-3 and dx >= dy:
+                # short horizontal segment -> vertical rule
+                start, end = (cx, cy - half), (cx, cy + half)
+                stroke_width = max(dx, 0.1)
+            elif dx <= 1e-3 and dy >= dx:
+                # short vertical segment -> horizontal rule
+                start, end = (cx - half, cy), (cx + half, cy)
+                stroke_width = max(dy, 0.1)
+
+        return start, end, stroke_width
 
 
 class R(Segment):
